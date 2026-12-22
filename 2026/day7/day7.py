@@ -1,99 +1,214 @@
-def find_point_builders(instructions: list[str], point: str) -> list[str]:
-    result: list[str] = []
-    for instruction in instructions:
-        if instruction.startswith(point + " "):
-            result.append(instruction)
-    return result
+from queue import Queue
 
 
-def find_point_usage_instructions(instructions: list[str], point: str) -> list[str]:
-    result: list[str] = []
-    for instruction in instructions:
-        if (" " + point + " " in instruction) or (instruction.endswith(" " + point)) and not instruction.startswith(point + " "):
-            result.append(instruction)
-    return result
+class Vec:
+    def __init__(self, x: int | float, y: int | float):
+        self.x = x
+        self.y = y
+
+    def __neg__(self) -> Vec:
+        return Vec(-self.x, -self.y)
+
+    def __add__(self, other: object) -> Vec | NotImplemented:
+        if not isinstance(other, Vec):
+            return NotImplemented
+        return Vec(self.x + other.x, self.y + other.y)
+
+    def __sub__(self, other: object) -> Vec | NotImplemented:
+        if not isinstance(other, Vec):
+            return NotImplemented
+        return Vec(self.x - other.x, self.y - other.y)
+
+    def __mul__(self, other: object) -> Vec | NotImplemented:
+        if not isinstance(other, (int, float)):
+            return NotImplemented
+        return Vec(self.x * other, self.y * other)
+
+    def __truediv__(self, scalar: object) -> Vec | NotImplemented:
+        if not isinstance(scalar, (int, float)):
+            return NotImplemented
+        return Vec(self.x / scalar, self.y / scalar)
+
+    def __str__(self) -> str:
+        return f"({self.x}, {self.y})"
 
 
-def get_coords(instructions: list[str], point: str, points_called: set[str]) -> tuple[int, int] | None:
-    if point in points_called:
-        # to calculate 'X' we are asking for 'X'
-        return None
-    points_called.add(point)
+class Equation:
+    def __init__(self):
+        self._coefficients: dict[str, int | float] = dict()
+        self._right_hand_side = Vec(0, 0)
 
-    print(f"Calling get_cords with point: {point}")
-    builders = find_point_builders(instructions, point)
-    coords = None
-    if len(builders) == 0:
-        usages = find_point_usage_instructions(instructions, point)
-        print(f"processing usages: {usages}")
-        for usage in usages:
-            built = usage.split(" ")[0]
-            rest = usage.removeprefix(built + " is ")
-            coords_built = get_coords(instructions, built, points_called)
-            if coords_built is None:
+    def __neg__(self) -> Equation:
+        equation = Equation()
+        for variable, coefficient in self._coefficients.items():
+            equation.set_coefficient(variable, -coefficient)
+        equation.set_right_hand_side(-self.get_right_hand_side())
+        return equation
+
+    def __isub__(self, other: object) -> Equation | NotImplemented:
+        if not isinstance(other, Equation):
+            return NotImplemented
+
+        for variable, coefficient in other._coefficients.items():
+            self.set_coefficient(variable, self.get_coefficient(variable) - coefficient)
+        self.set_right_hand_side(self.get_right_hand_side() - other.get_right_hand_side())
+        return self
+
+    def __mul__(self, scalar: object) -> Equation | NotImplemented:
+        if not isinstance(scalar, (int, float)):
+            return NotImplemented
+
+        equation = Equation()
+        for variable, coefficient in self._coefficients.items():
+            equation.set_coefficient(variable, coefficient * scalar)
+        equation.set_right_hand_side(self.get_right_hand_side() * scalar)
+        return equation
+
+    def __itruediv__(self, scalar: object) -> Equation | NotImplemented:
+        if not isinstance(scalar, (int , float)):
+            return NotImplemented
+
+        equation = Equation()
+        for variable, coefficient in self._coefficients.items():
+            equation.set_coefficient(variable, coefficient / scalar)
+        equation.set_right_hand_side(self.get_right_hand_side() / scalar)
+        return equation
+
+    def set_right_hand_side(self, value: Vec):
+        self._right_hand_side = value
+
+    def get_right_hand_side(self) -> Vec:
+        return self._right_hand_side
+
+    def set_coefficient(self, variable: str, value: int | float):
+        self._coefficients[variable] = value
+
+    def get_coefficient(self, variable: str) -> int | float:
+        return self._coefficients[variable] if variable in self._coefficients.keys() else 0
+
+    def get_variables(self) -> set[str]:
+        return set(self._coefficients.keys())
+
+    def format_with_variables(self, variables: list[str]) -> str:
+        result = ""
+        for variable in variables:
+            result += f"{'+' if self.get_coefficient(variable) >= 0 else '-'} {abs(self.get_coefficient(variable)):4.1f} * {variable}  "
+        result += f"= {self.get_right_hand_side()}"
+        return result
+
+
+class EquationSystem:
+    def __init__(self):
+        self._equations: list[Equation] = []
+
+    def insert(self, equation: Equation):
+        self._equations.append(equation)
+
+    def get_variables(self) -> set[str]:
+        variables: set[str] = set()
+        for equation in self._equations:
+            variables = variables.union(equation.get_variables())
+        return variables
+
+    def format_with_variables(self, variables: list[str]):
+        for equation in self._equations:
+            print(equation.format_with_variables(list(variables)))
+
+    def solve_for(self, variable: str) -> Vec | None:
+        variables = self.get_variables()
+        variables.remove(variable)
+        variables = sorted(list(variables))
+        variables.append(variable)
+
+        # pseudo-half-Gaussian elimination
+        # Create a triangle matrix
+        idx = 0  # index of the first equation (row) not-triangled
+        for variable in variables:
+            i = idx
+            # Find the first equation with the variable non-zero and move to the top
+            non_zero_found = False
+            while i < len(self._equations) and not non_zero_found:
+                if self._equations[i].get_coefficient(variable) != 0:
+                    temp = self._equations[i]
+                    self._equations[i] = self._equations[idx]
+                    self._equations[idx] = temp
+                    non_zero_found = True
+                i += 1
+
+            # cancel the variable in all subsequent equations
+            while i < len(self._equations):
+                self._equations[i] -= self._equations[idx] * (
+                        self._equations[i].get_coefficient(variable) / self._equations[idx].get_coefficient(variable))
+                i += 1
+
+            if non_zero_found:
+                idx += 1
+
+        return self._equations[-1].get_right_hand_side() / self._equations[-1].get_coefficient(variable)
+
+
+def gather_equations(equations: set[Equation], variable: str) -> EquationSystem:
+    system: EquationSystem = EquationSystem()
+    equations_added: set[Equation] = set()
+    variables_added: set[str] = set()
+    variables_to_add = Queue()
+    variables_to_add.put(variable)
+    while not variables_to_add.empty():
+        variable = variables_to_add.get()
+        if variable in variables_added:
+            continue
+        variables_added.add(variable)
+
+        for equation in equations:
+            if variable not in equation.get_variables() or equation in equations_added:
                 continue
-            if rest.startswith("between"):
-                point1, point2 = rest.split(" and ")
-                coords_other = get_coords(instructions, point2, points_called) if point1 == point else get_coords(instructions, point1, points_called)
-                if coords_other is None:
-                    continue
-                coords = (
-                    2 * coords_built[0] - coords_other[0],
-                    2 * coords_built[1] - coords_other[1]
-                )
-                break
-            else:  # from
-                deltas = rest.split(" from ")[0]
-                dx, dy = map(int, deltas.split(','))
-                coords = (
-                    coords_built[0] - dx,
-                    coords_built[1] - dy
-                )
-                break
-    else:
-        print(f"Processing builders: '{builders}'")
-        for builder in builders:
-            builder = builder.removeprefix(point + " is ")
-            if builder.startswith("at"):
-                coords = tuple(map(int, builder.removeprefix("at ").split(',')))
-                break
-            elif builder.startswith("between"):
-                point1, point2 = builder.removeprefix("between ").split(" and ")
-                coords_1 = get_coords(instructions, point1, points_called)
-                coords_2 = get_coords(instructions, point2, points_called)
-                if coords_1 is not None and coords_2 is not None:
-                    coords = (
-                        (coords_1[0] + coords_2[0]) // 2,
-                        (coords_1[1] + coords_2[1]) // 2
-                    )
-                    break
-            else:
-                deltas, point0 = builder.strip().split(" from ")
-                coords_0 = get_coords(instructions, point0, points_called)
-                if coords_0 is not None:
-                    dx, dy = map(int, deltas.split(','))
-                    coords = (
-                        coords_0[0] + dx,
-                        coords_0[1] + dy
-                    )
-                    break
+            system.insert(equation)
+            equations_added.add(equation)
+            for new_variable in equation.get_variables():
+                variables_to_add.put(new_variable)
 
-    points_called.remove(point)
-    return coords
+    return system
 
 
 def main():
-    instructions: list[str] = []
+    equations: set[Equation] = set()
     with open("input") as f:
         for line in f.readlines():
             line = line.strip()
-            instructions.append(line)
+            point1 = line.split(" ")[0]
+            rest = line.removeprefix(point1 + " is ")
 
-    coords_shovel = get_coords(instructions, "SHOVEL", set())
-    print(f"{coords_shovel[0]},{coords_shovel[1]}")
+            equation = Equation()
+            if rest.startswith("at"):
+                coords = tuple(map(int, rest.removeprefix("at ").split(',')))
+                equation.set_coefficient(point1, 1)
+                equation.set_right_hand_side(Vec(coords[0], coords[1]))
 
-    coords_x = get_coords(instructions, "X", set())
-    print(f"{coords_x[0]},{coords_x[1]}")
+            elif rest.startswith("between"):
+                equation = Equation()
+                point2, point3 = rest.removeprefix("between ").split(" and ")
+                equation.set_coefficient(point1, 2)
+                equation.set_coefficient(point2, -1)
+                equation.set_coefficient(point3, -1)
+
+            else:  # from
+                delta, point0 = rest.split(" from ")
+                dx, dy = map(int, delta.split(','))
+                equation.set_coefficient(point1, 1)
+                equation.set_coefficient(point0, -1)
+                equation.set_right_hand_side(Vec(dx, dy))
+
+            equations.add(equation)
+
+    eq_system_shovel = gather_equations(equations, "SHOVEL")
+    shovel_coords = eq_system_shovel.solve_for("SHOVEL")
+    if shovel_coords is not None:
+        print(f"{int(shovel_coords.x)},{int(shovel_coords.y)}")
+
+    eq_system_x = gather_equations(equations, "X")
+    x_coords = eq_system_x.solve_for("X")
+    if x_coords is not None:
+        print(f"{int(x_coords.x)},{int(x_coords.y)}")
 
 
 if __name__ == "__main__":
